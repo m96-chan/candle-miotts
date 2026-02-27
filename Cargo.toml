@@ -7,7 +7,7 @@ license = "MIT OR Apache-2.0"
 description = "Pure-Rust MioTTS inference (LFM2 + MioCodec + WavLM) on candle"
 repository = "https://github.com/m96-chan/candle-miotts"
 keywords = ["tts", "speech-synthesis", "candle", "cuda"]
-categories = ["multimedia::audio", "science::ml"]
+categories = ["multimedia::audio", "science"]
 
 [dependencies]
 # Neural network inference (candle)
