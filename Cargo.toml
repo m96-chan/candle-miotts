@@ -1,0 +1,46 @@
+[package]
+name = "candle-miotts"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT OR Apache-2.0"
+description = "Pure-Rust MioTTS inference (LFM2 + MioCodec + WavLM) on candle"
+repository = "https://github.com/m96-chan/candle-miotts"
+keywords = ["tts", "speech-synthesis", "candle", "cuda"]
+categories = ["multimedia::audio", "science::ml"]
+
+[dependencies]
+# Neural network inference (candle)
+candle-core = { version = "0.9" }
+candle-nn = { version = "0.9" }
+safetensors = "0.5"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }
+hf-hub = { version = "0.4", features = ["tokio"] }
+
+# Audio decoding (for reference wav loading)
+rodio = { version = "0.19", default-features = false, features = ["symphonia-wav"] }
+
+# Async runtime
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Error handling
+thiserror = "1"
+
+# Logging
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[features]
+default = []
+cuda = ["candle-core/cuda", "candle-nn/cuda"]
+
+[[example]]
+name = "synthesize"
+path = "examples/synthesize.rs"

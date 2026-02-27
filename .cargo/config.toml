@@ -1,0 +1,3 @@
+[env]
+PKG_CONFIG_PATH = "/usr/lib/pkgconfig:/usr/lib32/pkgconfig"
+PATH = { value = "/opt/cuda/bin:/usr/local/bin:/usr/bin", force = true }
