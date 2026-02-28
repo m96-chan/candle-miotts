@@ -45,100 +45,69 @@ fn default_max_pos() -> usize {
     128000
 }
 
-/// MioCodec decoder configuration, extracted from config.yaml.
-#[derive(Debug, Clone)]
+/// MioCodec decoder configuration, parsed from config.yaml.
+#[derive(Debug, Clone, Deserialize)]
 pub struct MioCodecConfig {
+    #[serde(default = "default_sample_rate")]
     pub sample_rate: usize,
+    #[serde(default = "default_n_fft")]
     pub n_fft: usize,
+    #[serde(default = "default_hop_length")]
     pub hop_length: usize,
+    #[serde(alias = "downsample_factor", default = "default_wave_upsample_factor")]
     pub wave_upsample_factor: usize,
+    #[serde(default = "default_wave_decoder_dim")]
     pub wave_decoder_dim: usize,
+    #[serde(default = "default_wave_resnet_num_blocks")]
     pub wave_resnet_num_blocks: usize,
+    #[serde(default = "default_wave_resnet_kernel_size")]
     pub wave_resnet_kernel_size: usize,
+    #[serde(default = "default_wave_resnet_num_groups")]
     pub wave_resnet_num_groups: usize,
+    #[serde(default = "default_wave_upsampler_factors")]
     pub wave_upsampler_factors: Vec<usize>,
+    #[serde(default = "default_wave_upsampler_kernel_sizes")]
     pub wave_upsampler_kernel_sizes: Vec<usize>,
+    #[serde(default = "default_fsq_levels")]
     pub fsq_levels: Vec<usize>,
+    #[serde(default = "default_global_ssl_layers")]
     pub global_ssl_layers: Vec<usize>,
 }
+
+fn default_sample_rate() -> usize { 44100 }
+fn default_n_fft() -> usize { 392 }
+fn default_hop_length() -> usize { 98 }
+fn default_wave_upsample_factor() -> usize { 2 }
+fn default_wave_decoder_dim() -> usize { 512 }
+fn default_wave_resnet_num_blocks() -> usize { 2 }
+fn default_wave_resnet_kernel_size() -> usize { 3 }
+fn default_wave_resnet_num_groups() -> usize { 32 }
+fn default_wave_upsampler_factors() -> Vec<usize> { vec![3, 3] }
+fn default_wave_upsampler_kernel_sizes() -> Vec<usize> { vec![9, 9] }
+fn default_fsq_levels() -> Vec<usize> { vec![8, 8, 8, 5, 5] }
+fn default_global_ssl_layers() -> Vec<usize> { vec![1, 2] }
 
 impl Default for MioCodecConfig {
     fn default() -> Self {
         Self {
-            sample_rate: 44100,
-            n_fft: 392,
-            hop_length: 98,
-            wave_upsample_factor: 2,
-            wave_decoder_dim: 512,
-            wave_resnet_num_blocks: 2,
-            wave_resnet_kernel_size: 3,
-            wave_resnet_num_groups: 32,
-            wave_upsampler_factors: vec![3, 3],
-            wave_upsampler_kernel_sizes: vec![9, 9],
-            fsq_levels: vec![8, 8, 8, 5, 5],
-            global_ssl_layers: vec![1, 2],
+            sample_rate: default_sample_rate(),
+            n_fft: default_n_fft(),
+            hop_length: default_hop_length(),
+            wave_upsample_factor: default_wave_upsample_factor(),
+            wave_decoder_dim: default_wave_decoder_dim(),
+            wave_resnet_num_blocks: default_wave_resnet_num_blocks(),
+            wave_resnet_kernel_size: default_wave_resnet_kernel_size(),
+            wave_resnet_num_groups: default_wave_resnet_num_groups(),
+            wave_upsampler_factors: default_wave_upsampler_factors(),
+            wave_upsampler_kernel_sizes: default_wave_upsampler_kernel_sizes(),
+            fsq_levels: default_fsq_levels(),
+            global_ssl_layers: default_global_ssl_layers(),
         }
     }
 }
 
-/// Parse MioCodec config from YAML string.
-/// Since we don't want a YAML dependency, we use sensible defaults
-/// and only parse critical values via simple string matching.
 impl MioCodecConfig {
     pub fn from_yaml(yaml: &str) -> Self {
-        let mut cfg = Self::default();
-
-        for line in yaml.lines() {
-            let trimmed = line.trim();
-            if let Some((key, val)) = trimmed.split_once(':') {
-                let key = key.trim();
-                let val = val.trim();
-                match key {
-                    "sample_rate" => {
-                        if let Ok(v) = val.parse() {
-                            cfg.sample_rate = v;
-                        }
-                    }
-                    "n_fft" => {
-                        if let Ok(v) = val.parse() {
-                            cfg.n_fft = v;
-                        }
-                    }
-                    "hop_length" => {
-                        if let Ok(v) = val.parse() {
-                            cfg.hop_length = v;
-                        }
-                    }
-                    "wave_upsample_factor" | "downsample_factor" => {
-                        if let Ok(v) = val.parse() {
-                            cfg.wave_upsample_factor = v;
-                        }
-                    }
-                    "wave_decoder_dim" => {
-                        if let Ok(v) = val.parse() {
-                            cfg.wave_decoder_dim = v;
-                        }
-                    }
-                    "wave_resnet_num_blocks" => {
-                        if let Ok(v) = val.parse() {
-                            cfg.wave_resnet_num_blocks = v;
-                        }
-                    }
-                    "wave_resnet_kernel_size" => {
-                        if let Ok(v) = val.parse() {
-                            cfg.wave_resnet_kernel_size = v;
-                        }
-                    }
-                    "wave_resnet_num_groups" => {
-                        if let Ok(v) = val.parse() {
-                            cfg.wave_resnet_num_groups = v;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        cfg
+        serde_yaml::from_str(yaml).unwrap_or_default()
     }
 }

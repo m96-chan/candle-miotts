@@ -1,6 +1,8 @@
 use candle_core::{DType, Result, Tensor};
 use candle_nn::{linear, linear_no_bias, Linear, Module, VarBuilder};
 
+use crate::models::rope;
+
 /// Transformer with optional windowed local attention and AdaLN-Zero.
 ///
 /// Weight naming convention (matching MioCodec safetensors):
@@ -340,9 +342,9 @@ impl LocalAttention {
             .transpose(1, 2)?
             .contiguous()?;
 
-        // Apply RoPE
-        let q = apply_rope_local(&q, self.rope_theta)?.contiguous()?;
-        let k = apply_rope_local(&k, self.rope_theta)?.contiguous()?;
+        // Apply RoPE (interleaved pairs convention)
+        let q = rope::apply_rope_interleaved(&q, self.rope_theta)?.contiguous()?;
+        let k = rope::apply_rope_interleaved(&k, self.rope_theta)?.contiguous()?;
 
         // Local attention with window mask.
         // Window ±(window_size/2): positions farther apart don't attend.
@@ -401,46 +403,3 @@ fn windowed_attention(
     attn.matmul(v)
 }
 
-/// Apply RoPE using the interleaved complex-number convention.
-///
-/// Python: `view_as_complex(x.reshape(..., -1, 2))` treats consecutive pairs
-/// (x[0],x[1]), (x[2],x[3]), ... as (real, imag) of complex numbers, then
-/// multiplies by `exp(i*theta)`. We replicate this exactly.
-fn apply_rope_local(x: &Tensor, theta: f64) -> Result<Tensor> {
-    let (b, h, t, d) = x.dims4()?;
-    let half_d = d / 2;
-    let device = x.device();
-    let dtype = x.dtype();
-
-    // freq[i] = 1 / (theta^(2i/d)) for i = 0..half_d
-    let freq: Vec<f32> = (0..half_d)
-        .map(|i| 1.0f32 / (theta as f32).powf(2.0 * i as f32 / d as f32))
-        .collect();
-    let freq = Tensor::from_vec(freq, half_d, device)?;
-
-    let positions: Vec<f32> = (0..t).map(|i| i as f32).collect();
-    let positions = Tensor::from_vec(positions, t, device)?;
-
-    // angles: (T, half_d) — angle for each position and frequency bin
-    let angles = positions.unsqueeze(1)?.matmul(&freq.unsqueeze(0)?)?;
-    let cos = angles.cos()?.to_dtype(dtype)?;
-    let sin = angles.sin()?.to_dtype(dtype)?;
-
-    // Reshape x from (B, H, T, D) → (B, H, T, D/2, 2) to extract interleaved pairs
-    let x_pairs = x.reshape((b, h, t, half_d, 2))?;
-    let x_even = x_pairs.narrow(4, 0, 1)?.squeeze(4)?; // (B, H, T, D/2) — real parts
-    let x_odd = x_pairs.narrow(4, 1, 1)?.squeeze(4)?;  // (B, H, T, D/2) — imag parts
-
-    // Broadcast cos/sin: (T, D/2) → (1, 1, T, D/2)
-    let cos = cos.unsqueeze(0)?.unsqueeze(0)?;
-    let sin = sin.unsqueeze(0)?.unsqueeze(0)?;
-
-    // Complex multiply: (real + i*imag) * (cos + i*sin)
-    let r_even = (x_even.broadcast_mul(&cos)? - x_odd.broadcast_mul(&sin)?)?;
-    let r_odd = (x_even.broadcast_mul(&sin)? + x_odd.broadcast_mul(&cos)?)?;
-
-    // Interleave back: (B, H, T, D/2, 1) + (B, H, T, D/2, 1) → cat → (B, H, T, D/2, 2) → flatten
-    let r_even = r_even.unsqueeze(4)?;
-    let r_odd = r_odd.unsqueeze(4)?;
-    Tensor::cat(&[&r_even, &r_odd], 4)?.reshape((b, h, t, d))
-}

@@ -27,6 +27,7 @@ async fn main() -> Result<(), TtsError> {
 
     let t0 = Instant::now();
     let engine = TtsEngine::initialize(&wav_path).await?;
+    let sample_rate = engine.sample_rate();
     tracing::info!("Engine initialized in {:.1}s", t0.elapsed().as_secs_f32());
 
     tracing::info!("Warmup...");
@@ -40,7 +41,7 @@ async fn main() -> Result<(), TtsError> {
     let t1 = Instant::now();
     let pcm = engine.synthesize_blocking(&text)?;
     let dur = t1.elapsed();
-    let audio_secs = pcm.len() as f32 / 44100.0;
+    let audio_secs = pcm.len() as f32 / sample_rate as f32;
     tracing::info!(
         "Synthesized {:.2}s audio in {:.2}s (RTF={:.3})",
         audio_secs,
@@ -49,17 +50,17 @@ async fn main() -> Result<(), TtsError> {
     );
 
     if let Some(path) = out_path {
-        write_wav(&path, &pcm);
+        write_wav(&path, &pcm, sample_rate as u32);
         tracing::info!("Wrote {}", path.display());
     } else {
         tracing::info!("Playing audio...");
-        play_pcm(&pcm);
+        play_pcm(&pcm, sample_rate as u32);
     }
 
     Ok(())
 }
 
-fn write_wav(path: &std::path::Path, pcm: &[f32]) {
+fn write_wav(path: &std::path::Path, pcm: &[f32], sample_rate: u32) {
     let peak = pcm.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
     let gain = if peak > 1e-6 { 0.9 / peak } else { 1.0 };
     let samples_i16: Vec<i16> = pcm
@@ -72,7 +73,6 @@ fn write_wav(path: &std::path::Path, pcm: &[f32]) {
         .collect();
     let data_len = data_bytes.len() as u32;
     let file_len = 36 + data_len;
-    let sample_rate: u32 = 44100;
     let byte_rate: u32 = sample_rate * 2; // 16-bit mono
     let mut wav_bytes = Vec::with_capacity(44 + data_bytes.len());
     wav_bytes.extend_from_slice(b"RIFF");
@@ -92,13 +92,13 @@ fn write_wav(path: &std::path::Path, pcm: &[f32]) {
     std::fs::write(path, &wav_bytes).expect("Failed to write WAV");
 }
 
-fn play_pcm(pcm: &[f32]) {
+fn play_pcm(pcm: &[f32], sample_rate: u32) {
     use rodio::{OutputStream, Sink};
 
     let (_stream, handle) = OutputStream::try_default().expect("No audio output device");
     let sink = Sink::try_new(&handle).expect("Sink creation failed");
 
-    let source = rodio::buffer::SamplesBuffer::new(1, 44100, pcm.to_vec());
+    let source = rodio::buffer::SamplesBuffer::new(1, sample_rate, pcm.to_vec());
     sink.append(source);
     sink.sleep_until_end();
 }

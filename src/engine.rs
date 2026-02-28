@@ -2,7 +2,7 @@ use std::path::Path;
 
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
-use tracing::info;
+use tracing::{debug, info};
 
 use crate::error::TtsError;
 
@@ -20,6 +20,7 @@ pub struct TtsEngine {
     speaker_embedding: Tensor,
     device: Device,
     lfm2_config: Lfm2Config,
+    sample_rate: usize,
 }
 
 impl TtsEngine {
@@ -128,12 +129,11 @@ impl TtsEngine {
             &device,
         )?;
         info!("Speaker embedding computed: {:?}", speaker_embedding.shape());
-        // Debug: print first 10 values for comparison with Python reference
         if let Ok(vals) = speaker_embedding.to_vec1::<f32>() {
             let first10: Vec<String> = vals.iter().take(10).map(|v| format!("{v:.6}")).collect();
-            info!("Speaker emb first10: [{}]", first10.join(", "));
+            debug!("Speaker emb first10: [{}]", first10.join(", "));
             let rms = (vals.iter().map(|v| v * v).sum::<f32>() / vals.len() as f32).sqrt();
-            info!("Speaker emb rms={:.6}", rms);
+            debug!("Speaker emb rms={:.6}", rms);
         }
 
         // WavLM and GlobalEncoder are dropped here, freeing VRAM
@@ -141,14 +141,22 @@ impl TtsEngine {
         drop(global_encoder);
         info!("WavLM released (VRAM freed)");
 
+        let sample_rate = miocodec_config.sample_rate;
+
         Ok(Self {
             lfm2,
             miocodec,
             tokenizer,
             speaker_embedding,
             device,
-            lfm2_config: lfm2_config,
+            lfm2_config,
+            sample_rate,
         })
+    }
+
+    /// Returns the output sample rate in Hz.
+    pub fn sample_rate(&self) -> usize {
+        self.sample_rate
     }
 
     /// Run a short warmup forward pass to trigger cuBLAS JIT kernel compilation.
@@ -189,19 +197,20 @@ impl TtsEngine {
         let generated = generate(&self.lfm2, &input_ids, &params, &self.device)
             .map_err(|e| TtsError::Inference(format!("LFM2 generate: {e}")))?;
 
-        // Debug: log first/last generated tokens for diagnosis
-        let first_n: Vec<String> = generated.iter().take(10)
-            .map(|&id| {
-                let tok = self.tokenizer.id_to_token(id).unwrap_or_default();
-                format!("{id}={tok}")
-            }).collect();
-        let last_n: Vec<String> = generated.iter().rev().take(5).rev()
-            .map(|&id| {
-                let tok = self.tokenizer.id_to_token(id).unwrap_or_default();
-                format!("{id}={tok}")
-            }).collect();
-        info!("First tokens: [{}]", first_n.join(", "));
-        info!("Last tokens: [{}]", last_n.join(", "));
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            let first_n: Vec<String> = generated.iter().take(10)
+                .map(|&id| {
+                    let tok = self.tokenizer.id_to_token(id).unwrap_or_default();
+                    format!("{id}={tok}")
+                }).collect();
+            let last_n: Vec<String> = generated.iter().rev().take(5).rev()
+                .map(|&id| {
+                    let tok = self.tokenizer.id_to_token(id).unwrap_or_default();
+                    format!("{id}={tok}")
+                }).collect();
+            debug!("First tokens: [{}]", first_n.join(", "));
+            debug!("Last tokens: [{}]", last_n.join(", "));
+        }
 
         // Step 3: Extract codec token indices from generated tokens
         let codec_tokens =
@@ -245,26 +254,34 @@ impl TtsEngine {
 
         let rms = (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len() as f32).sqrt();
         info!("Synthesized {} samples ({:.2}s): peak_raw={peak:.4}, rms={rms:.4}",
-            pcm.len(), pcm.len() as f32 / 44100.0);
+            pcm.len(), pcm.len() as f32 / self.sample_rate as f32);
         Ok(pcm)
     }
 }
 
 /// Load a WAV file and resample to 16kHz mono for WavLM input.
 fn load_and_resample_wav(path: &Path, device: &Device) -> Result<Tensor, TtsError> {
-    use rodio::Source;
-    use std::io::{BufReader, Cursor};
-
-    let wav_bytes = std::fs::read(path)
+    let reader = hound::WavReader::open(path)
         .map_err(|e| TtsError::Model(format!("Read reference wav: {e}")))?;
+    let spec = reader.spec();
+    let src_rate = spec.sample_rate;
+    let src_channels = spec.channels as usize;
 
-    let cursor = Cursor::new(wav_bytes);
-    let decoder = rodio::Decoder::new(BufReader::new(cursor))
-        .map_err(|e| TtsError::Model(format!("Decode reference wav: {e}")))?;
-
-    let src_rate = decoder.sample_rate();
-    let src_channels = decoder.channels() as usize;
-    let samples: Vec<f32> = decoder.map(|s| s as f32 / i16::MAX as f32).collect();
+    let samples: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Int => {
+            let max_val = (1u32 << (spec.bits_per_sample - 1)) as f32;
+            reader
+                .into_samples::<i32>()
+                .map(|s| s.unwrap_or(0) as f32 / max_val)
+                .collect()
+        }
+        hound::SampleFormat::Float => {
+            reader
+                .into_samples::<f32>()
+                .map(|s| s.unwrap_or(0.0))
+                .collect()
+        }
+    };
 
     // Downmix to mono
     let mono = if src_channels <= 1 {

@@ -18,7 +18,7 @@ tokenizers = { version = "0.21", default-features = false, features = ["fancy-re
 hf-hub = { version = "0.4", features = ["tokio"] }
 
 # Audio decoding (for reference wav loading)
-rodio = { version = "0.19", default-features = false, features = ["symphonia-wav"] }
+hound = "3"
 
 # Async runtime
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml = "0.9"
 
 # Error handling
 thiserror = "1"
@@ -36,6 +37,7 @@ tracing = "0.1"
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rodio = { version = "0.19", default-features = false, features = ["symphonia-wav"] }
 
 [features]
 default = []

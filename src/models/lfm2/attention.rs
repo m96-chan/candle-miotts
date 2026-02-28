@@ -1,8 +1,9 @@
-use candle_core::{DType, Device, Result, Tensor};
+use candle_core::{Device, Result, Tensor};
 use candle_nn::{linear_no_bias, Linear, Module, VarBuilder};
 
 use super::RmsNorm;
 use crate::models::config::Lfm2Config;
+use crate::models::rope;
 
 /// Grouped Query Attention with RoPE and QK LayerNorm.
 pub struct Lfm2Attention {
@@ -34,13 +35,8 @@ impl Lfm2Attention {
         let k_layernorm =
             RmsNorm::load(vb.pp("k_layernorm"), head_dim, cfg.norm_eps)?;
 
-        // Pre-compute RoPE frequencies on the model's device (avoids H2D per step)
-        let half_d = head_dim / 2;
-        let freq: Vec<f32> = (0..half_d)
-            .map(|i| 1.0f32 / (cfg.rope_theta as f32).powf(2.0 * i as f32 / head_dim as f32))
-            .collect();
         let device = q_proj.weight().device();
-        let rope_freq = Tensor::from_vec(freq, (1, half_d), device)?;
+        let rope_freq = rope::compute_rope_freq(head_dim, cfg.rope_theta, device)?;
 
         Ok(Self {
             q_proj,
@@ -77,14 +73,14 @@ impl Lfm2Attention {
         let q = self.q_layernorm.forward(&q)?;
         let k = self.k_layernorm.forward(&k)?;
 
-        // Transpose: (B, H, T, D) — cuBLAS handles strided layout via lda
+        // Transpose: (B, H, T, D)
         let q = q.transpose(1, 2)?;
         let k = k.transpose(1, 2)?;
         let v = v.transpose(1, 2)?;
 
-        // Apply RoPE (uses cached freq tensor — no H2D)
-        let q = apply_rope_cached(&q, seq_offset, &self.rope_freq)?;
-        let k = apply_rope_cached(&k, seq_offset, &self.rope_freq)?;
+        // Apply RoPE
+        let q = rope::apply_rope_half_split(&q, seq_offset, &self.rope_freq)?;
+        let k = rope::apply_rope_half_split(&k, seq_offset, &self.rope_freq)?;
 
         // KV cache handling
         let (k, v) = match kv_cache.take() {
@@ -126,38 +122,6 @@ impl Lfm2Attention {
     }
 }
 
-/// Apply RoPE using a pre-computed frequency tensor (already on device).
-/// x shape: (B, H, T, D), freq shape: (1, D/2)
-fn apply_rope_cached(x: &Tensor, offset: usize, freq: &Tensor) -> Result<Tensor> {
-    let (_b, _h, t, d) = x.dims4()?;
-    let half_d = d / 2;
-    let device = x.device();
-    let dtype = x.dtype();
-
-    // Positions: single scalar for generation (t=1), small vec for prefill
-    let positions = Tensor::arange(offset as u32, (offset + t) as u32, device)?
-        .to_dtype(DType::F32)?
-        .unsqueeze(1)?; // (T, 1)
-
-    // angles: (T, D/2) = positions @ freq
-    let angles = positions.matmul(freq)?; // (T, 1) @ (1, D/2) → (T, D/2)
-    let cos = angles.cos()?.to_dtype(dtype)?;
-    let sin = angles.sin()?.to_dtype(dtype)?;
-
-    // Split x into halves
-    let x1 = x.narrow(3, 0, half_d)?;
-    let x2 = x.narrow(3, half_d, half_d)?;
-
-    // Broadcast: (T, D/2) → (1, 1, T, D/2)
-    let cos = cos.unsqueeze(0)?.unsqueeze(0)?;
-    let sin = sin.unsqueeze(0)?.unsqueeze(0)?;
-
-    let r1 = (x1.broadcast_mul(&cos)? - x2.broadcast_mul(&sin)?)?;
-    let r2 = (x1.broadcast_mul(&sin)? + x2.broadcast_mul(&cos)?)?;
-
-    Tensor::cat(&[&r1, &r2], 3)
-}
-
 /// Expand KV heads for Grouped Query Attention.
 /// input: (B, KV_H, T, D) → output: (B, Q_H, T, D)
 fn expand_kv_heads(
@@ -171,7 +135,6 @@ fn expand_kv_heads(
     let repeat = num_q_heads / num_kv_heads;
     let (b, _h, t, d) = x.dims4()?;
 
-    // (B, KV_H, T, D) → (B, KV_H, 1, T, D) → expand → (B, KV_H, repeat, T, D) → reshape
     x.unsqueeze(2)?
         .expand((b, num_kv_heads, repeat, t, d))?
         .reshape((b, num_q_heads, t, d))
