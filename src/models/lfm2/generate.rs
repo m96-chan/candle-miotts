@@ -294,4 +294,48 @@ mod tests {
             "<|im_start|>user\nこんにちは<|im_end|>\n<|im_start|>assistant\n"
         );
     }
+
+    #[test]
+    fn categorical_sample_deterministic() {
+        // prob=1.0 at index 2 should always return 2
+        let probs = vec![0.0, 0.0, 1.0, 0.0, 0.0];
+        for _ in 0..100 {
+            let result = categorical_sample(&probs).unwrap();
+            assert_eq!(result, 2);
+        }
+    }
+
+    #[test]
+    fn categorical_sample_single_element() {
+        let probs = vec![1.0];
+        let result = categorical_sample(&probs).unwrap();
+        assert_eq!(result, 0);
+    }
+
+    #[test]
+    fn categorical_sample_returns_valid_index() {
+        let probs = vec![0.1, 0.2, 0.3, 0.15, 0.25];
+        for _ in 0..1000 {
+            let result = categorical_sample(&probs).unwrap();
+            assert!((result as usize) < probs.len());
+        }
+    }
+
+    #[test]
+    fn rand_f32_in_unit_range() {
+        for _ in 0..10000 {
+            let r = rand_f32();
+            assert!(r >= 0.0, "rand_f32 returned {r} < 0");
+            assert!(r < 1.0, "rand_f32 returned {r} >= 1");
+        }
+    }
+
+    #[test]
+    fn build_prompt_empty_text() {
+        let prompt = build_prompt("");
+        assert_eq!(
+            prompt,
+            "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n"
+        );
+    }
 }

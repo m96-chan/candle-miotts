@@ -42,6 +42,7 @@ rodio = { version = "0.19", default-features = false, features = ["symphonia-wav
 [features]
 default = []
 cuda = ["candle-core/cuda", "candle-nn/cuda"]
+metal = ["candle-core/metal", "candle-nn/metal"]
 
 [[example]]
 name = "synthesize"

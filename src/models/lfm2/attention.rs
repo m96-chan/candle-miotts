@@ -157,3 +157,110 @@ fn create_causal_mask(q_len: usize, kv_len: usize, device: &Device) -> Result<Te
 
     Tensor::from_vec(mask, (1, 1, q_len, kv_len), device)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn causal_mask_shape() {
+        let mask = create_causal_mask(4, 6, &Device::Cpu).unwrap();
+        assert_eq!(mask.dims(), &[1, 1, 4, 6]);
+    }
+
+    #[test]
+    fn causal_mask_square_is_lower_triangular() {
+        let mask = create_causal_mask(3, 3, &Device::Cpu).unwrap();
+        let vals: Vec<f32> = mask.reshape(9).unwrap().to_vec1().unwrap();
+        // Row 0: [0, -inf, -inf]
+        // Row 1: [0, 0, -inf]
+        // Row 2: [0, 0, 0]
+        assert_eq!(vals[0], 0.0);
+        assert!(vals[1].is_infinite() && vals[1] < 0.0);
+        assert!(vals[2].is_infinite() && vals[2] < 0.0);
+        assert_eq!(vals[3], 0.0);
+        assert_eq!(vals[4], 0.0);
+        assert!(vals[5].is_infinite() && vals[5] < 0.0);
+        assert_eq!(vals[6], 0.0);
+        assert_eq!(vals[7], 0.0);
+        assert_eq!(vals[8], 0.0);
+    }
+
+    #[test]
+    fn causal_mask_prefill_with_kv_cache() {
+        // q_len=2 (new tokens), kv_len=5 (3 cached + 2 new)
+        let mask = create_causal_mask(2, 5, &Device::Cpu).unwrap();
+        let vals: Vec<f32> = mask.reshape(10).unwrap().to_vec1().unwrap();
+        // Row 0 (position 3): can attend to 0..3 → [0,0,0,0,-inf]
+        assert_eq!(vals[0], 0.0);
+        assert_eq!(vals[1], 0.0);
+        assert_eq!(vals[2], 0.0);
+        assert_eq!(vals[3], 0.0);
+        assert!(vals[4].is_infinite() && vals[4] < 0.0);
+        // Row 1 (position 4): can attend to all → [0,0,0,0,0]
+        for i in 5..10 {
+            assert_eq!(vals[i], 0.0);
+        }
+    }
+
+    #[test]
+    fn causal_mask_single_token() {
+        let mask = create_causal_mask(1, 1, &Device::Cpu).unwrap();
+        let val: f32 = mask.reshape(1).unwrap().to_vec1::<f32>().unwrap()[0];
+        assert_eq!(val, 0.0);
+    }
+
+    #[test]
+    fn causal_mask_diagonal_allows_self_attention() {
+        let n = 16;
+        let mask = create_causal_mask(n, n, &Device::Cpu).unwrap();
+        let vals: Vec<f32> = mask.reshape(n * n).unwrap().to_vec1().unwrap();
+        for i in 0..n {
+            // Diagonal element mask[i][i] should be 0.0
+            assert_eq!(vals[i * n + i], 0.0, "diagonal at {i} is not 0.0");
+        }
+    }
+
+    #[test]
+    fn expand_kv_heads_identity_when_equal() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (1, 4, 3, 8), dev).unwrap();
+        let y = expand_kv_heads(&x, 4, 4).unwrap();
+        let diff: f32 = (x - y)
+            .unwrap()
+            .abs()
+            .unwrap()
+            .sum_all()
+            .unwrap()
+            .to_scalar()
+            .unwrap();
+        assert!(diff < 1e-10);
+    }
+
+    #[test]
+    fn expand_kv_heads_shape() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (1, 2, 5, 8), dev).unwrap();
+        let y = expand_kv_heads(&x, 8, 2).unwrap();
+        assert_eq!(y.dims(), &[1, 8, 5, 8]);
+    }
+
+    #[test]
+    fn expand_kv_heads_values_repeated() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (1, 2, 3, 4), dev).unwrap();
+        let y = expand_kv_heads(&x, 8, 2).unwrap();
+        // Head 0 and heads 0,1,2,3 should be identical
+        let h0: Vec<f32> = x.narrow(1, 0, 1).unwrap().reshape(12).unwrap().to_vec1().unwrap();
+        for rep in 0..4 {
+            let hr: Vec<f32> = y.narrow(1, rep, 1).unwrap().reshape(12).unwrap().to_vec1().unwrap();
+            assert_eq!(h0, hr, "head repeat {rep} doesn't match original head 0");
+        }
+        // Head 1 and heads 4,5,6,7 should be identical
+        let h1: Vec<f32> = x.narrow(1, 1, 1).unwrap().reshape(12).unwrap().to_vec1().unwrap();
+        for rep in 4..8 {
+            let hr: Vec<f32> = y.narrow(1, rep, 1).unwrap().reshape(12).unwrap().to_vec1().unwrap();
+            assert_eq!(h1, hr, "head repeat {rep} doesn't match original head 1");
+        }
+    }
+}

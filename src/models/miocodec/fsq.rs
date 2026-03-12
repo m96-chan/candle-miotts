@@ -81,3 +81,48 @@ impl FsqDecode {
         self.proj_out.forward(&codes)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn fsq_basis_default_levels() {
+        let levels = [8, 8, 8, 5, 5];
+        let ndim = levels.len();
+        let mut basis = vec![1usize; ndim];
+        for i in 1..ndim {
+            basis[i] = basis[i - 1] * levels[i - 1];
+        }
+        assert_eq!(basis, vec![1, 8, 64, 512, 2560]);
+    }
+
+    #[test]
+    fn fsq_basis_single_level() {
+        let levels = [10];
+        let ndim = levels.len();
+        let mut basis = vec![1usize; ndim];
+        for i in 1..ndim {
+            basis[i] = basis[i - 1] * levels[i - 1];
+        }
+        assert_eq!(basis, vec![1]);
+    }
+
+    #[test]
+    fn fsq_half_width_default_levels() {
+        let levels: Vec<usize> = vec![8, 8, 8, 5, 5];
+        let half_width: Vec<usize> = levels.iter().map(|&l| l / 2).collect();
+        assert_eq!(half_width, vec![4, 4, 4, 2, 2]);
+    }
+
+    #[test]
+    fn fsq_codebook_size_matches_product() {
+        let levels = [8usize, 8, 8, 5, 5];
+        let ndim = levels.len();
+        let mut basis = vec![1usize; ndim];
+        for i in 1..ndim {
+            basis[i] = basis[i - 1] * levels[i - 1];
+        }
+        let codebook_size = basis[ndim - 1] * levels[ndim - 1];
+        assert_eq!(codebook_size, 12800);
+        assert_eq!(codebook_size, levels.iter().product::<usize>());
+    }
+}

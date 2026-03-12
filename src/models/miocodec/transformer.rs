@@ -403,3 +403,65 @@ fn windowed_attention(
     attn.matmul(v)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use candle_core::Device;
+
+    #[test]
+    fn layer_norm_no_affine_mean_near_zero() {
+        let dev = &Device::Cpu;
+        let x = Tensor::new(&[[1.0f32, 2.0, 3.0, 4.0, 5.0]], dev).unwrap();
+        let y = layer_norm_no_affine(&x, 1e-5).unwrap();
+        let mean: f32 = y.mean_all().unwrap().to_scalar().unwrap();
+        assert!(mean.abs() < 1e-5, "mean should be ~0, got {mean}");
+    }
+
+    #[test]
+    fn layer_norm_no_affine_unit_variance() {
+        let dev = &Device::Cpu;
+        let x = Tensor::new(&[[1.0f32, 2.0, 3.0, 4.0, 5.0]], dev).unwrap();
+        let y = layer_norm_no_affine(&x, 1e-5).unwrap();
+        let var: f32 = y.sqr().unwrap().mean_all().unwrap().to_scalar().unwrap();
+        assert!(
+            (var - 1.0).abs() < 0.01,
+            "variance should be ~1, got {var}"
+        );
+    }
+
+    #[test]
+    fn layer_norm_no_affine_constant_input() {
+        let dev = &Device::Cpu;
+        let x = Tensor::new(&[[5.0f32, 5.0, 5.0, 5.0]], dev).unwrap();
+        let y = layer_norm_no_affine(&x, 1e-5).unwrap();
+        let vals: Vec<f32> = y.reshape(4).unwrap().to_vec1().unwrap();
+        for v in &vals {
+            assert!(v.abs() < 0.1, "constant input should normalize to ~0, got {v}");
+        }
+    }
+
+    #[test]
+    fn adaln_modulate_formula() {
+        let dev = &Device::Cpu;
+        // x=2, scale=3, shift=1 → 2*(1+3)+1 = 9
+        let x = Tensor::new(&[[2.0f32]], dev).unwrap();
+        let scale = Tensor::new(&[[3.0f32]], dev).unwrap();
+        let shift = Tensor::new(&[[1.0f32]], dev).unwrap();
+        let y = adaln_modulate(&x, &shift, &scale).unwrap();
+        let val: f32 = y.reshape(1).unwrap().to_vec1::<f32>().unwrap()[0];
+        assert!((val - 9.0).abs() < 1e-5, "expected 9.0, got {val}");
+    }
+
+    #[test]
+    fn adaln_modulate_zero_shift_zero_scale_is_identity() {
+        let dev = &Device::Cpu;
+        let x = Tensor::new(&[[1.0f32, 2.0, 3.0]], dev).unwrap();
+        let scale = Tensor::new(&[[0.0f32, 0.0, 0.0]], dev).unwrap();
+        let shift = Tensor::new(&[[0.0f32, 0.0, 0.0]], dev).unwrap();
+        let y = adaln_modulate(&x, &shift, &scale).unwrap();
+        let x_vals: Vec<f32> = x.reshape(3).unwrap().to_vec1().unwrap();
+        let y_vals: Vec<f32> = y.reshape(3).unwrap().to_vec1().unwrap();
+        assert_eq!(x_vals, y_vals);
+    }
+}
+

@@ -76,3 +76,98 @@ pub fn apply_rope_interleaved(x: &Tensor, theta: f64) -> Result<Tensor> {
     let r_odd = r_odd.unsqueeze(4)?;
     Tensor::cat(&[&r_even, &r_odd], 4)?.reshape((b, h, t, d))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_rope_freq_shape_and_values() {
+        let freq = compute_rope_freq(4, 10000.0, &Device::Cpu).unwrap();
+        assert_eq!(freq.dims(), &[1, 2]);
+        let vals: Vec<f32> = freq.squeeze(0).unwrap().to_vec1().unwrap();
+        // freq[0] = 1 / 10000^(0/4) = 1.0
+        // freq[1] = 1 / 10000^(2/4) = 1/100 = 0.01
+        assert!((vals[0] - 1.0).abs() < 1e-5);
+        assert!((vals[1] - 0.01).abs() < 1e-5);
+    }
+
+    #[test]
+    fn compute_rope_freq_head_dim_8() {
+        let theta = 10000.0f64;
+        let freq = compute_rope_freq(8, theta, &Device::Cpu).unwrap();
+        assert_eq!(freq.dims(), &[1, 4]);
+        let vals: Vec<f32> = freq.squeeze(0).unwrap().to_vec1().unwrap();
+        for i in 0..4 {
+            let expected = 1.0 / (theta as f32).powf(2.0 * i as f32 / 8.0);
+            assert!(
+                (vals[i] - expected).abs() < 1e-5,
+                "freq[{i}]: got {}, expected {expected}",
+                vals[i]
+            );
+        }
+    }
+
+    #[test]
+    fn apply_rope_half_split_preserves_norm() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (1, 2, 4, 8), dev).unwrap();
+        let freq = compute_rope_freq(8, 10000.0, dev).unwrap();
+        let y = apply_rope_half_split(&x, 0, &freq).unwrap();
+
+        let x_norm: f32 = x.sqr().unwrap().sum_all().unwrap().to_scalar().unwrap();
+        let y_norm: f32 = y.sqr().unwrap().sum_all().unwrap().to_scalar().unwrap();
+        assert!(
+            (x_norm - y_norm).abs() / x_norm < 1e-4,
+            "norm changed: {x_norm} vs {y_norm}"
+        );
+    }
+
+    #[test]
+    fn apply_rope_half_split_shape_preserved() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (2, 4, 3, 16), dev).unwrap();
+        let freq = compute_rope_freq(16, 10000.0, dev).unwrap();
+        let y = apply_rope_half_split(&x, 0, &freq).unwrap();
+        assert_eq!(y.dims(), x.dims());
+    }
+
+    #[test]
+    fn apply_rope_half_split_offset_shifts_position() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (1, 1, 1, 8), dev).unwrap();
+        let freq = compute_rope_freq(8, 10000.0, dev).unwrap();
+        let y0 = apply_rope_half_split(&x, 0, &freq).unwrap();
+        let y5 = apply_rope_half_split(&x, 5, &freq).unwrap();
+        let diff: f32 = (y0 - y5)
+            .unwrap()
+            .abs()
+            .unwrap()
+            .sum_all()
+            .unwrap()
+            .to_scalar()
+            .unwrap();
+        assert!(diff > 1e-6, "offset=0 and offset=5 should differ, diff={diff}");
+    }
+
+    #[test]
+    fn apply_rope_interleaved_preserves_norm() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (1, 2, 4, 8), dev).unwrap();
+        let y = apply_rope_interleaved(&x, 10000.0).unwrap();
+        let x_norm: f32 = x.sqr().unwrap().sum_all().unwrap().to_scalar().unwrap();
+        let y_norm: f32 = y.sqr().unwrap().sum_all().unwrap().to_scalar().unwrap();
+        assert!(
+            (x_norm - y_norm).abs() / x_norm < 1e-4,
+            "norm changed: {x_norm} vs {y_norm}"
+        );
+    }
+
+    #[test]
+    fn apply_rope_interleaved_shape_preserved() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (2, 4, 3, 16), dev).unwrap();
+        let y = apply_rope_interleaved(&x, 10000.0).unwrap();
+        assert_eq!(y.dims(), x.dims());
+    }
+}

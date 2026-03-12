@@ -378,6 +378,58 @@ fn resample_sinc(input: &[f32], src_rate: u32, dst_rate: u32) -> Vec<f32> {
     out
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resample_sinc_identity_same_rate() {
+        let input: Vec<f32> = (0..100).map(|i| (i as f32 * 0.1).sin()).collect();
+        let output = resample_sinc(&input, 16000, 16000);
+        assert_eq!(output.len(), input.len());
+        for (a, b) in input.iter().zip(output.iter()) {
+            assert!((a - b).abs() < 1e-6, "mismatch: {a} vs {b}");
+        }
+    }
+
+    #[test]
+    fn resample_sinc_empty_input() {
+        let output = resample_sinc(&[], 44100, 16000);
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn resample_sinc_zero_src_rate_returns_copy() {
+        let input = vec![1.0f32, 2.0, 3.0];
+        let output = resample_sinc(&input, 0, 16000);
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn resample_sinc_single_sample() {
+        let input = vec![0.5f32];
+        let output = resample_sinc(&input, 44100, 16000);
+        assert_eq!(output.len(), 1);
+        assert!((output[0] - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn resample_sinc_downsample_correct_length() {
+        let input: Vec<f32> = vec![0.0; 44100];
+        let output = resample_sinc(&input, 44100, 16000);
+        let expected = (44100.0f64 / (44100.0 / 16000.0)).ceil() as usize;
+        assert_eq!(output.len(), expected);
+    }
+
+    #[test]
+    fn resample_sinc_upsample_correct_length() {
+        let input: Vec<f32> = vec![0.0; 16000];
+        let output = resample_sinc(&input, 16000, 44100);
+        let expected = (16000.0f64 / (16000.0 / 44100.0)).ceil() as usize;
+        assert_eq!(output.len(), expected);
+    }
+}
+
 /// Compute speaker embedding from a reference WAV using WavLM + GlobalEncoder.
 fn compute_speaker_embedding(
     wav_path: &Path,

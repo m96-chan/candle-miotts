@@ -232,3 +232,53 @@ pub fn linear_interpolate(x: &Tensor, target_len: usize) -> Result<Tensor> {
     // candle's * doesn't auto-broadcast; use broadcast_mul
     x_lo.broadcast_mul(&one_minus_w)? + x_hi.broadcast_mul(&w)?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use candle_core::Device;
+
+    #[test]
+    fn linear_interpolate_identity() {
+        let dev = &Device::Cpu;
+        let x = Tensor::new(&[[[1.0f32, 2.0, 3.0, 4.0]]], dev).unwrap();
+        let y = linear_interpolate(&x, 4).unwrap();
+        let x_vals: Vec<f32> = x.reshape(4).unwrap().to_vec1().unwrap();
+        let y_vals: Vec<f32> = y.reshape(4).unwrap().to_vec1().unwrap();
+        assert_eq!(x_vals, y_vals);
+    }
+
+    #[test]
+    fn linear_interpolate_upsample_2x() {
+        let dev = &Device::Cpu;
+        // [0, 1] upsampled to 4 points → [0.0, 0.333, 0.667, 1.0]
+        let x = Tensor::new(&[[[0.0f32, 1.0]]], dev).unwrap();
+        let y = linear_interpolate(&x, 4).unwrap();
+        let vals: Vec<f32> = y.reshape(4).unwrap().to_vec1().unwrap();
+        assert_eq!(vals.len(), 4);
+        assert!((vals[0] - 0.0).abs() < 1e-5);
+        assert!((vals[3] - 1.0).abs() < 1e-5);
+        // Intermediate points should be linearly spaced
+        assert!(vals[1] > 0.0 && vals[1] < vals[2]);
+        assert!(vals[2] > vals[1] && vals[2] < 1.0);
+    }
+
+    #[test]
+    fn linear_interpolate_downsample() {
+        let dev = &Device::Cpu;
+        let x = Tensor::new(&[[[0.0f32, 1.0, 2.0, 3.0]]], dev).unwrap();
+        let y = linear_interpolate(&x, 2).unwrap();
+        let vals: Vec<f32> = y.reshape(2).unwrap().to_vec1().unwrap();
+        assert_eq!(vals.len(), 2);
+        assert!((vals[0] - 0.0).abs() < 1e-5); // first endpoint
+        assert!((vals[1] - 3.0).abs() < 1e-5); // last endpoint
+    }
+
+    #[test]
+    fn linear_interpolate_preserves_batch_channels() {
+        let dev = &Device::Cpu;
+        let x = Tensor::randn(0f32, 1.0, (2, 3, 4), dev).unwrap();
+        let y = linear_interpolate(&x, 8).unwrap();
+        assert_eq!(y.dims(), &[2, 3, 8]);
+    }
+}

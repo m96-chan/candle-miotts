@@ -111,3 +111,111 @@ impl MioCodecConfig {
         serde_yaml::from_str(yaml).unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn miocodec_from_yaml_full() {
+        let yaml = r#"
+sample_rate: 22050
+n_fft: 512
+hop_length: 128
+wave_upsample_factor: 4
+wave_decoder_dim: 256
+wave_resnet_num_blocks: 4
+wave_resnet_kernel_size: 5
+wave_resnet_num_groups: 16
+wave_upsampler_factors: [2, 4]
+wave_upsampler_kernel_sizes: [7, 11]
+fsq_levels: [10, 10, 5]
+global_ssl_layers: [0, 3, 5]
+"#;
+        let cfg = MioCodecConfig::from_yaml(yaml);
+        assert_eq!(cfg.sample_rate, 22050);
+        assert_eq!(cfg.n_fft, 512);
+        assert_eq!(cfg.hop_length, 128);
+        assert_eq!(cfg.wave_upsample_factor, 4);
+        assert_eq!(cfg.wave_decoder_dim, 256);
+        assert_eq!(cfg.wave_resnet_num_blocks, 4);
+        assert_eq!(cfg.wave_resnet_kernel_size, 5);
+        assert_eq!(cfg.wave_resnet_num_groups, 16);
+        assert_eq!(cfg.wave_upsampler_factors, vec![2, 4]);
+        assert_eq!(cfg.wave_upsampler_kernel_sizes, vec![7, 11]);
+        assert_eq!(cfg.fsq_levels, vec![10, 10, 5]);
+        assert_eq!(cfg.global_ssl_layers, vec![0, 3, 5]);
+    }
+
+    #[test]
+    fn miocodec_from_yaml_empty_uses_defaults() {
+        let cfg = MioCodecConfig::from_yaml("");
+        let def = MioCodecConfig::default();
+        assert_eq!(cfg.sample_rate, def.sample_rate);
+        assert_eq!(cfg.n_fft, def.n_fft);
+        assert_eq!(cfg.fsq_levels, def.fsq_levels);
+    }
+
+    #[test]
+    fn miocodec_from_yaml_partial_fills_defaults() {
+        let yaml = "sample_rate: 16000\n";
+        let cfg = MioCodecConfig::from_yaml(yaml);
+        assert_eq!(cfg.sample_rate, 16000);
+        assert_eq!(cfg.n_fft, 392); // default
+        assert_eq!(cfg.fsq_levels, vec![8, 8, 8, 5, 5]); // default
+    }
+
+    #[test]
+    fn miocodec_from_yaml_invalid_returns_default() {
+        let cfg = MioCodecConfig::from_yaml("{{{{garbage!@#$%");
+        let def = MioCodecConfig::default();
+        assert_eq!(cfg.sample_rate, def.sample_rate);
+    }
+
+    #[test]
+    fn miocodec_from_yaml_unknown_fields_ignored() {
+        let yaml = "sample_rate: 48000\nunknown_field: 999\n";
+        let cfg = MioCodecConfig::from_yaml(yaml);
+        assert_eq!(cfg.sample_rate, 48000);
+    }
+
+    #[test]
+    fn miocodec_default_matches_documented_values() {
+        let cfg = MioCodecConfig::default();
+        assert_eq!(cfg.sample_rate, 44100);
+        assert_eq!(cfg.n_fft, 392);
+        assert_eq!(cfg.hop_length, 98);
+        assert_eq!(cfg.wave_upsample_factor, 2);
+        assert_eq!(cfg.wave_decoder_dim, 512);
+        assert_eq!(cfg.wave_resnet_num_blocks, 2);
+        assert_eq!(cfg.wave_resnet_kernel_size, 3);
+        assert_eq!(cfg.wave_resnet_num_groups, 32);
+        assert_eq!(cfg.wave_upsampler_factors, vec![3, 3]);
+        assert_eq!(cfg.wave_upsampler_kernel_sizes, vec![9, 9]);
+        assert_eq!(cfg.fsq_levels, vec![8, 8, 8, 5, 5]);
+        assert_eq!(cfg.global_ssl_layers, vec![1, 2]);
+    }
+
+    #[test]
+    fn lfm2_config_json_with_defaults() {
+        let json = r#"{
+            "hidden_size": 2048,
+            "intermediate_size": 8192,
+            "num_hidden_layers": 24,
+            "num_attention_heads": 32,
+            "num_key_value_heads": 8,
+            "vocab_size": 77824,
+            "rope_theta": 500000.0
+        }"#;
+        let cfg: Lfm2Config = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.hidden_size, 2048);
+        assert_eq!(cfg.vocab_size, 77824);
+        // Check serde defaults
+        assert!((cfg.norm_eps - 1e-5).abs() < 1e-12);
+        assert_eq!(cfg.conv_l_cache, 3);
+        assert!(cfg.tie_embedding);
+        assert_eq!(cfg.eos_token_id, 7);
+        assert_eq!(cfg.max_position_embeddings, 128000);
+        assert!(cfg.layer_types.is_empty());
+    }
+}
